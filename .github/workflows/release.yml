@@ -1,0 +1,58 @@
+name: Release
+
+# Тег вида v0.2.0 собирает обе платы и прикладывает файлы к релизу.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Тег совпадает с LUMEN_VERSION
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          ini = open("platformio.ini", encoding="utf-8").read()
+          m = re.search(r'LUMEN_VERSION=\\"([^"\\]+)\\"', ini)
+          tag = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          if not m or m.group(1) != tag:
+              sys.exit(f"Тег v{tag} не совпадает с LUMEN_VERSION в platformio.ini: {m.group(1) if m else 'не найдена'}")
+          PY
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Тесты
+        run: bash scripts/test_all.sh
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Кэш PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: pio-${{ runner.os }}-
+      - run: pip install platformio
+
+      - name: Собрать обе платы
+        run: |
+          mkdir dist
+          for env in devkit_wroom32 supermini_c3; do
+            pio run -e "$env"
+            pio run -e "$env" -t buildfs
+            cp ".pio/build/$env/firmware.bin" "dist/lumen-$env-firmware.bin"
+            cp ".pio/build/$env/littlefs.bin" "dist/lumen-$env-littlefs.bin"
+          done
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
